@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mestre da Tabuada - Sebastião Alves de Almeida</title>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        :root {
+            --primary: #1e272e;
+            --accent: #f39c12;
+            --success: #2ecc71;
+            --error: #e74c3c;
+            --bg: #0f172a; /* Cor base escura */
+        }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background-color: var(--bg);
+            margin: 0; padding: 5px;
+            display: flex; flex-direction: column; align-items: center; color: white;
+            height: 100vh; height: 100dvh; overflow: hidden;
+            position: relative;
+            /* CORREÇÃO: 'touch-action: none' aqui bloqueava a rolagem da grade
+               de resultados no celular/lousa. 'manipulation' mantém o zoom
+               desligado mas libera toque e rolagem interna. */
+            touch-action: manipulation;
+            overscroll-behavior: none;
+        }
+
+        /* --- FUNDO MATEMÁTICO ANIMADO --- */
+        #math-bg {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: -1;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .math-item {
+            position: absolute;
+            color: rgba(255, 255, 255, 0.08);
+            font-weight: bold;
+            user-select: none;
+            animation: floatMath linear infinite;
+        }
+
+        @keyframes floatMath {
+            from { transform: translateY(110vh) rotate(0deg); }
+            to { transform: translateY(-20vh) rotate(360deg); }
+        }
+        /* ----------------------------------- */
+
+        #timer-display {
+            font-size: 1rem; background: rgba(0,0,0,0.8); padding: 4px 15px;
+            border-radius: 20px; border: 2px solid var(--accent); margin: 5px 0;
+            z-index: 10; flex-shrink: 0;
+        }
+
+        h1 { font-size: 1.2rem; margin: 5px 0; color: #fff; z-index: 10; flex-shrink: 0; }
+
+        .tabs { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; justify-content: center; z-index: 10; flex-shrink: 0; }
+        .tab-btn {
+            padding: 6px 10px; border: none; background: #334155; color: white;
+            cursor: pointer; border-radius: 6px; font-weight: bold; font-size: 0.75rem;
+            touch-action: manipulation;
+        }
+        .tab-btn.active { background: var(--accent); transform: scale(1.05); }
+
+        #game-container {
+            background: rgba(255, 255, 255, 0.98);
+            padding: 10px; border-radius: 20px; box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+            display: flex; flex-direction: column; align-items: center; width: 98%; max-width: 450px;
+            flex: 1; min-height: 0; margin-bottom: 10px; position: relative; z-index: 5;
+        }
+
+        #piece-source {
+            height: 100px; width: 100%; flex-shrink: 0;
+            display: flex; align-items: center;
+            justify-content: center; border-bottom: 1px solid #eee; margin-bottom: 10px;
+            /* CORREÇÃO: sem isto a peça era posicionada em relação ao
+               #game-container, e não à sua própria área de origem. */
+            position: relative;
+        }
+
+        .puzzle-piece {
+            width: 85px; height: 85px; background: var(--accent); color: white;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            border-radius: 12px; cursor: grab; box-shadow: 0 4px 0 #d35400;
+            position: absolute; z-index: 500; user-select: none;
+            /* CORREÇÃO: garante que o navegador não roube o gesto de arrastar
+               para tentar rolar a tela. */
+            touch-action: none;
+        }
+        .puzzle-piece.dragging { cursor: grabbing; opacity: 0.92; }
+
+        .dots-container {
+            display: flex; flex-wrap: wrap; gap: 1px; justify-content: center;
+            width: 85%; max-height: 30px; overflow: hidden; margin-bottom: 4px;
+            pointer-events: none;
+        }
+        .dot { width: 5px; height: 5px; border-radius: 50%; }
+        .dot-group-1 { background: #fff; }
+        .dot-group-2 { background: #3498db; }
+        .dot-group-3 { background: #e74c3c; }
+
+        .grid {
+            display: grid; grid-template-columns: repeat(2, 1fr);
+            gap: 10px; width: 100%; padding: 5px;
+            flex: 1; min-height: 0; overflow-y: auto;
+            align-content: start;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .slot {
+            height: 80px; background: #edf2f7; border: 2px dashed #a0aec0;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 10px; position: relative;
+            color: #000; font-weight: 800; font-size: 1.2rem;
+            cursor: pointer; touch-action: manipulation;
+        }
+        .slot.hover-target { border-color: var(--accent); background: #fff7e6; }
+        .slot.wrong { animation: shake 0.35s; border-color: var(--error); }
+        @keyframes shake {
+            0%,100% { transform: translateX(0); }
+            25% { transform: translateX(-6px); }
+            75% { transform: translateX(6px); }
+        }
+
+        .slot.correct { border: 2px solid var(--success); background: #fff; color: transparent; cursor: default; }
+
+        .slot .puzzle-piece {
+            width: 100% !important; height: 100% !important;
+            box-shadow: none !important; position: absolute !important;
+            top: 0 !important; left: 0 !important; transform: none !important;
+            z-index: 1 !important;
+            /* CORREÇÃO: a peça encaixada cobria 100% do slot e, junto com o
+               avatar que vaza 10px, roubava o clique das casas vizinhas. */
+            pointer-events: none !important;
+        }
+
+        .celebration-avatar {
+            position: absolute; top: -10px; right: -10px; width: 35px; height: 35px;
+            background: white; border: 2px solid var(--success); border-radius: 50%;
+            display: none; align-items: center; justify-content: center; font-size: 1.5rem;
+            z-index: 2;
+            pointer-events: none; /* CORREÇÃO: não bloqueia mais o hit-test */
+        }
+        .show-avatar { display: flex !important; animation: bounce 0.6s infinite alternate; }
+        @keyframes bounce { from { transform: scale(1); } to { transform: scale(1.1) translateY(-3px); } }
+
+        footer { font-weight: bold; color: rgba(243, 156, 18, 0.7); font-size: 0.8rem; padding: 5px; z-index: 10; flex-shrink: 0; }
+
+        #win-modal {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0);
+            background: white; padding: 25px; border-radius: 20px; text-align: center;
+            box-shadow: 0 0 80px rgba(0,0,0,0.8); z-index: 9999; transition: 0.4s;
+            color: #1e293b; width: 85%; max-width: 300px; pointer-events: none;
+        }
+        #win-modal.show { transform: translate(-50%, -50%) scale(1); }
+
+        @media (prefers-reduced-motion: reduce) {
+            .math-item { animation: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="math-bg"></div>
+
+    <div id="timer-display">Tempo: 00:00</div>
+    <h1>Mestre da Tabuada</h1>
+    <div class="tabs" id="tabs-container"></div>
+
+    <div id="game-container">
+        <div id="piece-source"></div>
+        <div class="grid" id="puzzle-grid"></div>
+    </div>
+
+    <footer>Desenvolvido por Sebastião Alves de Almeida</footer>
+
+    <div id="win-modal">
+        <div style="font-size: 3rem;">🏆</div>
+        <h2>MUITO BEM!</h2>
+        <p>Tabuada do <span id="res-num"></span> concluída!</p>
+        <p style="color: var(--accent);">Tempo: <b id="final-time"></b></p>
+    </div>
+
+    <script>
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        const audioCtx = AudioCtor ? new AudioCtor() : null;
+        const tabsContainer = document.getElementById('tabs-container');
+        const grid = document.getElementById('puzzle-grid');
+        const source = document.getElementById('piece-source');
+
+        let currentTab = 2, currentPieceIndex = 0, piecesList = [], seconds = 0, timerInterval;
+        let lastDragEnd = 0;          // evita clique fantasma logo após arrastar
+        let gameLocked = false;       // trava a entrada durante a comemoração
+        const emojiList = ['🤩', '🥳', '🌟', '🚀', '🦉', '🎈'];
+
+        // --- FUNDO MATEMÁTICO ---
+        function createMathBg() {
+            const bg = document.getElementById('math-bg');
+            const items = ['0','1','2','3','4','5','6','7','8','9','+','-','×','÷','=','2×7','10÷2','5+3','8-4','3×3','12÷4','9+1'];
+            for (let i = 0; i < 25; i++) {
+                const item = document.createElement('div');
+                item.className = 'math-item';
+                item.innerText = items[Math.floor(Math.random() * items.length)];
+                item.style.left = Math.random() * 100 + 'vw';
+                item.style.fontSize = (Math.random() * 1.5 + 0.8) + 'rem';
+                item.style.animationDuration = (Math.random() * 15 + 10) + 's';
+                item.style.animationDelay = Math.random() * 10 + 's';
+                bg.appendChild(item);
+            }
+        }
+
+        // --- SONS ---
+        function playSfx(kind) {
+            if (!audioCtx) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const now = audioCtx.currentTime;
+
+            if (kind === 'ok') {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = 'square';
+                osc.connect(g); g.connect(audioCtx.destination);
+                osc.frequency.setValueAtTime(400, now);
+                osc.frequency.exponentialRampToValueAtTime(800, now + 0.1);
+                g.gain.setValueAtTime(0.05, now);
+                g.gain.linearRampToValueAtTime(0, now + 0.1);
+                osc.start(); osc.stop(now + 0.1);
+
+            } else if (kind === 'erro') {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = 'square';
+                osc.connect(g); g.connect(audioCtx.destination);
+                osc.frequency.setValueAtTime(220, now);
+                osc.frequency.exponentialRampToValueAtTime(110, now + 0.18);
+                g.gain.setValueAtTime(0.05, now);
+                g.gain.linearRampToValueAtTime(0, now + 0.18);
+                osc.start(); osc.stop(now + 0.18);
+
+            } else { // vitória
+                const bufferSize = audioCtx.sampleRate * 0.5;
+                const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+                const noise = audioCtx.createBufferSource();
+                noise.buffer = buffer;
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(1000, now);
+                filter.frequency.exponentialRampToValueAtTime(40, now + 0.4);
+                const noiseGain = audioCtx.createGain();
+                noiseGain.gain.setValueAtTime(0.3, now);
+                noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+                noise.connect(filter); filter.connect(noiseGain); noiseGain.connect(audioCtx.destination);
+                noise.start();
+            }
+        }
+
+        function startTimer() {
+            clearInterval(timerInterval); seconds = 0;
+            document.getElementById('timer-display').innerText = 'Tempo: 00:00';
+            timerInterval = setInterval(() => {
+                seconds++;
+                const mins = Math.floor(seconds / 60).toString().padStart(2, '0');
+                const secs = (seconds % 60).toString().padStart(2, '0');
+                document.getElementById('timer-display').innerText = `Tempo: ${mins}:${secs}`;
+            }, 1000);
+        }
+
+        for (let i = 2; i <= 10; i++) {
+            const btn = document.createElement('button');
+            btn.className = `tab-btn ${i === 2 ? 'active' : ''}`;
+            btn.innerText = `x${i}`;
+            btn.onclick = () => {
+                currentTab = i;
+                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                initGame();
+            };
+            tabsContainer.appendChild(btn);
+        }
+
+        function initGame() {
+            clearInterval(timerInterval);
+            gameLocked = false;
+            grid.innerHTML = ''; source.innerHTML = ''; piecesList = []; currentPieceIndex = 0;
+            grid.scrollTop = 0;
+            document.getElementById('win-modal').classList.remove('show');
+            startTimer();
+
+            for (let i = 1; i <= 10; i++) {
+                const res = i * currentTab;
+                const slot = document.createElement('div');
+                slot.className = 'slot'; slot.innerText = res; slot.dataset.value = res;
+                grid.appendChild(slot);
+
+                const piece = document.createElement('div');
+                piece.className = 'puzzle-piece'; piece.dataset.result = res;
+
+                const dots = document.createElement('div');
+                dots.className = 'dots-container';
+                for (let g = 0; g < currentTab; g++) {
+                    for (let d = 0; d < i; d++) {
+                        const dot = document.createElement('div');
+                        dot.className = `dot dot-group-${(g % 3) + 1}`;
+                        dots.appendChild(dot);
+                    }
+                }
+                const txt = document.createElement('div');
+                txt.innerText = `${currentTab}x${i}`;
+                txt.style.fontWeight = 'bold';
+                txt.style.pointerEvents = 'none';
+
+                const avatar = document.createElement('div');
+                avatar.className = 'celebration-avatar';
+                avatar.innerText = emojiList[Math.floor(Math.random() * emojiList.length)];
+
+                piece.append(dots, txt, avatar);
+                setupDrag(piece);
+                piecesList.push(piece);
+            }
+            shuffle(piecesList);
+            showNextPiece();
+        }
+
+        function currentPiece() {
+            return piecesList[currentPieceIndex] || null;
+        }
+
+        function showNextPiece() {
+            source.innerHTML = '';
+            const p = currentPiece();
+            if (p) {
+                resetPiecePosition(p);
+                source.appendChild(p);
+            } else {
+                triggerWin();
+            }
+        }
+
+        function resetPiecePosition(p) {
+            p.classList.remove('dragging');
+            p.style.position = 'absolute';
+            p.style.top = '5px';
+            p.style.left = '50%';
+            p.style.transform = 'translateX(-50%)';
+            p.style.zIndex = '500';
+        }
+
+        /* Encaixe (usado tanto pelo arrastar quanto pelo toque direto no slot) */
+        function tryPlace(slot, piece) {
+            if (!slot || !piece || gameLocked) return false;
+            if (slot.classList.contains('correct')) return false;
+
+            if (slot.dataset.value === piece.dataset.result) {
+                slot.innerText = '';
+                slot.appendChild(piece);
+                piece.classList.remove('dragging');
+                piece.style.position = '';
+                piece.style.top = '';
+                piece.style.left = '';
+                piece.style.transform = '';
+                piece.style.zIndex = '';
+                slot.classList.add('correct');
+                slot.classList.remove('hover-target');
+                piece.querySelector('.celebration-avatar').classList.add('show-avatar');
+                playSfx('ok');
+                currentPieceIndex++;
+                setTimeout(showNextPiece, 300);
+                return true;
+            }
+
+            // Errou: sinaliza a casa e devolve a peça
+            slot.classList.remove('wrong');
+            void slot.offsetWidth; // reinicia a animação
+            slot.classList.add('wrong');
+            setTimeout(() => slot.classList.remove('wrong'), 400);
+            playSfx('erro');
+            return false;
+        }
+
+        /* --- ENTRADA UNIFICADA VIA POINTER EVENTS ---
+           Funciona igual para mouse, toque, caneta e lousa digital.
+           Usa setPointerCapture, então não há mais listeners acumulados
+           no window a cada rodada (vazamento da versão anterior). */
+        function setupDrag(el) {
+            let dragging = false, moved = false, pointerId = null;
+            let offset = { x: 0, y: 0 };
+            let startX = 0, startY = 0;
+            let autoScrollDir = 0, rafId = null;
+
+            const onDown = (e) => {
+                if (gameLocked || el.parentElement !== source) return;
+                if (e.button !== undefined && e.button !== 0) return;
+                if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+
+                pointerId = e.pointerId;
+                dragging = true; moved = false;
+                startX = e.clientX; startY = e.clientY;
+
+                const rect = el.getBoundingClientRect();
+                offset.x = e.clientX - rect.left;
+                offset.y = e.clientY - rect.top;
+
+                el.setPointerCapture(pointerId);
+                el.classList.add('dragging');
+                el.style.position = 'fixed';
+                el.style.transform = 'none';
+                el.style.zIndex = '1000';
+                moveAt(e.clientX, e.clientY);
+                e.preventDefault();
+            };
+
+            const onMove = (e) => {
+                if (!dragging || e.pointerId !== pointerId) return;
+                if (!moved && (Math.abs(e.clientX - startX) > 6 || Math.abs(e.clientY - startY) > 6)) moved = true;
+                moveAt(e.clientX, e.clientY);
+                highlight(e.clientX, e.clientY);
+                handleAutoScroll(e.clientY);
+                e.preventDefault();
+            };
+
+            const onUp = (e) => {
+                if (!dragging || e.pointerId !== pointerId) return;
+                dragging = false;
+                stopAutoScroll();
+                if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
+                clearHighlight();
+                el.classList.remove('dragging');
+
+                const slot = slotAt(e.clientX, e.clientY);
+                lastDragEnd = Date.now();
+
+                if (!moved) {                 // foi um toque, não um arrasto
+                    resetPiecePosition(el);
+                    return;
+                }
+                if (!tryPlace(slot, el)) resetPiecePosition(el);
+            };
+
+            const onCancel = () => {
+                if (!dragging) return;
+                dragging = false;
+                stopAutoScroll();
+                clearHighlight();
+                resetPiecePosition(el);
+            };
+
+            function moveAt(x, y) {
+                el.style.left = (x - offset.x) + 'px';
+                el.style.top = (y - offset.y) + 'px';
+            }
+
+            function highlight(x, y) {
+                clearHighlight();
+                const s = slotAt(x, y);
+                if (s && !s.classList.contains('correct')) s.classList.add('hover-target');
+            }
+
+            /* Rola a grade sozinho quando a peça chega perto das bordas —
+               antes era impossível alcançar os últimos resultados arrastando. */
+            function handleAutoScroll(y) {
+                const r = grid.getBoundingClientRect();
+                if (y < r.top + 45) autoScrollDir = -1;
+                else if (y > r.bottom - 45) autoScrollDir = 1;
+                else autoScrollDir = 0;
+
+                if (autoScrollDir !== 0 && rafId === null) {
+                    const step = () => {
+                        if (autoScrollDir === 0) { rafId = null; return; }
+                        grid.scrollTop += autoScrollDir * 8;
+                        rafId = requestAnimationFrame(step);
+                    };
+                    rafId = requestAnimationFrame(step);
+                }
+            }
+
+            function stopAutoScroll() {
+                autoScrollDir = 0;
+                if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+            }
+
+            el.addEventListener('pointerdown', onDown);
+            el.addEventListener('pointermove', onMove);
+            el.addEventListener('pointerup', onUp);
+            el.addEventListener('pointercancel', onCancel);
+            el.addEventListener('lostpointercapture', onCancel);
+            el.addEventListener('dragstart', e => e.preventDefault());
+        }
+
+        function slotAt(x, y) {
+            const target = document.elementFromPoint(x, y);
+            return target ? target.closest('.slot') : null;
+        }
+
+        function clearHighlight() {
+            grid.querySelectorAll('.slot.hover-target').forEach(s => s.classList.remove('hover-target'));
+        }
+
+        /* CORREÇÃO PRINCIPAL: a área dos resultados agora aceita clique/toque
+           direto. Basta tocar na casa certa — não é mais obrigatório arrastar. */
+        grid.addEventListener('click', (e) => {
+            if (gameLocked) return;
+            if (Date.now() - lastDragEnd < 300) return; // ignora clique gerado pelo arrasto
+            const slot = e.target.closest('.slot');
+            if (!slot || slot.classList.contains('correct')) return;
+            const p = currentPiece();
+            if (!p) return;
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+            tryPlace(slot, p);
+        });
+
+        function triggerWin() {
+            gameLocked = true;
+            clearInterval(timerInterval);
+            playSfx('vitoria');
+            const timeStr = document.getElementById('timer-display').innerText.replace('Tempo: ', '');
+            document.getElementById('final-time').innerText = timeStr;
+            document.getElementById('res-num').innerText = currentTab;
+            document.getElementById('win-modal').classList.add('show');
+            if (window.confetti) confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+            setTimeout(initGame, 4000);
+        }
+
+        function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
+
+        createMathBg();
+        initGame();
+    </script>
+</body>
+</html>
